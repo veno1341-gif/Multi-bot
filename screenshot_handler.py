@@ -45,7 +45,7 @@ def process_screenshot(image_bytes, caption=""):
     prompt = (
         SCREENSHOT_SYSTEM
         + "\n\nCaption dari user: " + (caption or "-")
-        + "\n\nIngat: untuk chat/memo, isi topik, pihak, dan poin secara lengkap. Balas HANYA JSON."
+        + "\n\nIngat: untuk chat/memo, isi topik, pengirim_ui, pihak, dan poin secara lengkap. Balas HANYA JSON."
     )
 
     payload = {
@@ -62,8 +62,7 @@ def process_screenshot(image_bytes, caption=""):
         if r.status_code != 200:
             return None, f"Gemini error {r.status_code}: {r.text[:300]}"
         text = _extract_text(r.json())
-        data = _extract_json(text)
-        return data, None
+        return _extract_json(text), None
     except Exception as e:
         return None, f"Exception: {e}"
 
@@ -161,15 +160,15 @@ def format_telegram(data, detail=False):
             pihak = [pihak]
 
         lines.append(f"Topik : {topik}")
+        if d.get("pengirim_ui"):
+            lines.append(f"Pengirim/UI : {d['pengirim_ui']}")
         lines.append(f"Pihak : {', '.join(pihak) if pihak else '-'}")
 
         poin = d.get("poin") or []
         if isinstance(poin, str):
             poin = [poin]
-
         if not poin and tldr:
             poin = [tldr]
-
         if poin:
             lines.append("\n*Poin:*")
             for p in poin:
@@ -189,7 +188,7 @@ def format_telegram(data, detail=False):
         if detail:
             lines.append("\n*Detail lengkap:*")
             for k, v in d.items():
-                if k in ("topik", "pihak", "poin", "tanggal_penting", "kesepakatan"):
+                if k in ("topik", "pengirim_ui", "pihak", "poin", "tanggal_penting", "kesepakatan"):
                     continue
                 if v:
                     lines.append(f"  - {k}: {v}")

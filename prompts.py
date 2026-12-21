@@ -11,7 +11,7 @@ Jenis yang didukung:
 - event   : acara, rapat, undangan, jadwal
 - resep   : bahan masakan, kue, minuman
 - kontak  : nama, telepon, email, alamat
-- chat    : percakapan chat/pesan
+- chat    : percakapan chat/pesan/laporan
 - memo    : hasil meeting, notulen, pengumuman, aturan, instruksi kerja, surat
 - lainnya : yang tidak cocok kategori di atas
 
@@ -30,14 +30,16 @@ Format data per jenis:
 - resep   : {"judul":"...", "bahan":["..."], "langkah":["..."], "waktu":"..."}
 - kontak  : {"nama":"...", "telepon":"...", "email":"...", "alamat":"..."}
 - chat    : {
-    "topik": "topik utama percakapan",
-    "pihak": ["Nama 1", "Nama 2"],
+    "topik": "topik utama percakapan/laporan",
+    "pengirim_ui": "nama pengirim/header chat/judul grup yang terlihat di UI (bukan pihak isi), atau null",
+    "pihak": ["HANYA nama orang/perusahaan yang disebut di dalam isi teks/laporan"],
     "poin": ["poin penting 1 (termasuk tanggal/angka/nama)", "poin 2", "..."],
     "kesepakatan": "kesepakatan/kesimpulan atau null"
   }
 - memo    : {
     "topik": "topik rapat/pengumuman/aturan",
-    "pihak": ["PT.BHC", "Nur Yadi", "..."],
+    "pengirim_ui": "nama pengirim/header chat/judul grup yang terlihat di UI (bukan pihak isi), atau null",
+    "pihak": ["HANYA nama orang/perusahaan yang disebut di dalam isi memo"],
     "poin": ["1) ...", "2) ...", "..."],
     "tanggal_penting": ["19-12-2026", "31-12-2026", "01-01-2027"],
     "kesepakatan": "kesimpulan/instruksi utama atau null"
@@ -46,9 +48,12 @@ Format data per jenis:
 
 Aturan ketat untuk chat/memo:
 - WAJIB isi "topik" (jangan "-").
-- WAJIB isi "pihak" jika ada nama orang/perusahaan.
-- WAJIB pecah setiap poin/aturan/tanggal/angka penting ke dalam list "poin" (minimal 3 poin jika ada banyak info).
+- WAJIB pecah setiap poin/aturan/tanggal/angka penting ke list "poin" (minimal 3 poin jika ada banyak info).
 - Pertahankan tanggal/angka persis seperti di gambar di dalam "poin".
+- JANGAN masukkan nama grup WhatsApp/Telegram, judul chat di bar atas, atau nama pengirim/diteruskan ke "pihak".
+- Nama-nama UI seperti itu taruh di "pengirim_ui".
+- "pihak" hanya berisi nama orang/perusahaan yang benar-benar tertulis di dalam isi laporan/memo/pesan.
+- Salin ejaan nama persis seperti di teks gambar (jangan dikoreksi/disingkat sendiri).
 - Jika ada instruksi atau aturan keamanan/operasional, masukkan ke "poin".
 - Jangan mengarang info di luar gambar.
 - Jawab HANYA JSON tanpa teks lain.
