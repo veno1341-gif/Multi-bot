@@ -20,7 +20,6 @@ if not TELEGRAM_TOKEN:
 
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
 
-# Simpan hasil terakhir per user agar fitur "Rincian" bisa jalan
 LAST_RESULT_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "last_result.json"
@@ -75,12 +74,13 @@ def handle_start(message):
         message,
         "Halo! Aku asisten AI serba-bisa.\n\n"
         "Kirim:\n"
-        "• Foto/screenshot → tagihan, alamat, resep, event, kontak, chat, memo meeting\n"
-        "• Voice note / audio meeting → transkrip + notulen + action items\n\n"
+        "• Foto/screenshot → tagihan, alamat, resep, event, undangan, kontak, chat, memo\n"
+        "• Voice note / audio meeting → transkrip + notulen + action items\n"
+        "• Teks panjang / undangan → langsung dianalisis\n\n"
         "Perintah:\n"
         "/status — cek sisa kuota & User ID\n"
         "/upgrade — info paket Pro\n"
-        "/rincian — tampilkan detail lengkap dari foto/audio terakhir\n"
+        "/rincian — detail lengkap hasil terakhir\n"
         "/help — bantuan",
         parse_mode="Markdown",
     )
@@ -105,7 +105,7 @@ def handle_upgrade(message):
     bot.reply_to(
         message,
         "💎 *Paket Pro*\n"
-        "• 100 materi/hari (foto & audio)\n"
+        "• 100 materi/hari (foto, audio, teks)\n"
         "• Prioritas proses\n"
         "• Harga: Rp15.000/bulan\n\n"
         "*Cara aktivasi:*\n"
@@ -164,7 +164,7 @@ def handle_daftaruser(message):
 def handle_rincian(message):
     last = ambil_hasil(message.from_user.id)
     if not last:
-        return bot.reply_to(message, "Belum ada hasil terakhir. Kirim foto atau voice note dulu.")
+        return bot.reply_to(message, "Belum ada hasil terakhir. Kirim foto, audio, atau teks dulu.")
     jenis = last.get("kind", "screenshot")
     data = last.get("data", {})
     if jenis == "screenshot":
