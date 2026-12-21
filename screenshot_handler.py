@@ -37,34 +37,44 @@ def _extract_json(text):
     return json.loads(text[start:end + 1])
 
 
-def process_screenshot(image_bytes, caption=""):
+def _call_gemini(input_parts):
     if not GEMINI_API_KEY:
         return None, "GEMINI_API_KEY belum di-set"
-
-    b64 = base64.b64encode(image_bytes).decode()
-    prompt = (
-        SCREENSHOT_SYSTEM
-        + "\n\nCaption dari user: " + (caption or "-")
-        + "\n\nIngat: untuk chat/memo, isi topik, pengirim_ui, pihak, dan poin secara lengkap. Balas HANYA JSON."
-    )
-
     payload = {
         "model": GEMINI_MODEL,
-        "input": [
-            {"type": "text", "text": prompt},
-            {"type": "image", "mime_type": "image/jpeg", "data": b64}
-        ],
-        "generation_config": {"thinking_level": "low"}
+        "input": input_parts,
+        "generation_config": {"thinking_level": "low"},
     }
-
     try:
         r = requests.post(ENDPOINT, headers=_headers(), json=payload, timeout=120)
         if r.status_code != 200:
             return None, f"Gemini error {r.status_code}: {r.text[:300]}"
-        text = _extract_text(r.json())
-        return _extract_json(text), None
+        return _extract_json(_extract_text(r.json())), None
     except Exception as e:
         return None, f"Exception: {e}"
+
+
+def process_screenshot(image_bytes, caption=""):
+    b64 = base64.b64encode(image_bytes).decode()
+    prompt = (
+        SCREENSHOT_SYSTEM
+        + "\n\nCaption: " + (caption or "-")
+        + "\n\nBalas HANYA JSON."
+    )
+    return _call_gemini([
+        {"type": "text", "text": prompt},
+        {"type": "image", "mime_type": "image/jpeg", "data": b64},
+    ])
+
+
+def process_text(teks, caption=""):
+    prompt = (
+        SCREENSHOT_SYSTEM
+        + "\n\nTeks dari user:\n" + (teks or "")
+        + "\n\nCaption: " + (caption or "-")
+        + "\n\nBalas HANYA JSON."
+    )
+    return _call_gemini([{"type": "text", "text": prompt}])
 
 
 def build_actions(data):
@@ -93,20 +103,18 @@ def build_actions(data):
             except Exception:
                 pass
         if lokasi:
-            maps_url = (
-                "https://www.google.com/maps/search/?api=1&query="
-                + quote(lokasi)
-            )
-            actions.append({"label": "Lihat di Maps", "url": maps_url})
+            actions.append({
+                "label": "Lihat di Maps",
+                "url": "https://www.google.com/maps/search/?api=1&query=" + quote(lokasi)
+            })
 
     elif jenis == "alamat":
         alamat = d.get("alamat_lengkap") or ""
         if alamat:
-            maps_url = (
-                "https://www.google.com/maps/search/?api=1&query="
-                + quote(alamat)
-            )
-            actions.append({"label": "Buka di Maps", "url": maps_url})
+            actions.append({
+                "label": "Buka di Maps",
+                "url": "https://www.google.com/maps/search/?api=1&query=" + quote(alamat)
+            })
 
     return actions
 
@@ -136,12 +144,22 @@ def format_telegram(data, detail=False):
         lines.append(f"Tanggal : {d.get('tanggal') or '-'} {d.get('waktu') or ''}")
         lines.append(f"Lokasi  : {d.get('lokasi') or '-'}")
 
+    elif jenis == "undangan":
+        lines.append(f"Acara   : {d.get('nama_acara') or d.get('judul') or '-'}")
+        if d.get("tanggal"):
+            lines.append(f"Tanggal : {d['tanggal']} {d.get('waktu') or ''}")
+        if d.get("lokasi"):
+            lines.append(f"Lokasi  : {d['lokasi']}")
+        if d.get("link"):
+            lines.append(f"Link    : {d['link']}")
+        if d.get("catatan"):
+            lines.append(f"Catatan : {d['catatan']}")
+
     elif jenis == "resep":
         lines.append("*Bahan:*")
         for b in (d.get("bahan") or []):
             lines.append(f"  - {b}")
-        lines.append("")
-        lines.append("*Langkah:*")
+        lines.append("\n*Langkah:*")
         for i, l in enumerate(d.get("langkah") or [], 1):
             lines.append(f"  {i}. {l}")
         if d.get("waktu"):
@@ -158,7 +176,6 @@ def format_telegram(data, detail=False):
         pihak = d.get("pihak") or []
         if isinstance(pihak, str):
             pihak = [pihak]
-
         lines.append(f"Topik : {topik}")
         if d.get("pengirim_ui"):
             lines.append(f"Pengirim/UI : {d['pengirim_ui']}")
@@ -182,13 +199,14 @@ def format_telegram(data, detail=False):
             for t in tgl_penting:
                 lines.append(f"  - {t}")
 
-        if d.get("kesepakatan"):
-            lines.append(f"\n*Kesepakatan:* {d['kesepakatan']}")
+        kesimpulan = d.get("kesimpulan") or d.get("kesepakatan")
+        if kesimpulan:
+            lines.append(f"\n*Kesimpulan:* {kesimpulan}")
 
         if detail:
             lines.append("\n*Detail lengkap:*")
             for k, v in d.items():
-                if k in ("topik", "pengirim_ui", "pihak", "poin", "tanggal_penting", "kesepakatan"):
+                if k in ("topik", "pengirim_ui", "pihak", "poin", "tanggal_penting", "kesimpulan", "kesepakatan"):
                     continue
                 if v:
                     lines.append(f"  - {k}: {v}")

@@ -254,12 +254,39 @@ def handle_audio(message):
 
 @bot.message_handler(func=lambda m: True)
 def handle_text(message):
-    text = (message.text or "").strip().lower()
-    if text in ("rincian", "detail", "jelaskan", "detail lengkap"):
+    raw = (message.text or "").strip()
+    low = raw.lower()
+
+    if low in ("rincian", "detail", "jelaskan", "detail lengkap"):
         return handle_rincian(message)
+
+    if len(raw) >= 15:
+        if not cek_dan_pakai(message, "teks"):
+            return
+        bot.reply_to(message, "Menganalisis teks...")
+        try:
+            data, err = screenshot_handler.process_text(raw)
+            if err:
+                if "503" in str(err) or "timeout" in str(err).lower():
+                    usage.refund(message.from_user.id)
+                    bot.reply_to(message, f"Error sementara: {err}\n(Kuota dikembalikan)")
+                else:
+                    bot.reply_to(message, f"Error: {err}")
+                return
+            simpan_hasil(message.from_user.id, {"kind": "screenshot", "data": data})
+            bot.reply_to(
+                message,
+                screenshot_handler.format_telegram(data),
+                parse_mode="Markdown",
+                disable_web_page_preview=True,
+            )
+        except Exception as e:
+            bot.reply_to(message, f"Error: {e}")
+        return
+
     bot.reply_to(
         message,
-        "Kirim foto (screenshot) atau voice note ya.\n"
+        "Kirim foto (screenshot), voice note, atau teks panjang untuk dianalisis.\n"
         "Ketik /rincian untuk lihat detail lengkap hasil terakhir.\n"
         "Ketik /help untuk bantuan.",
     )
