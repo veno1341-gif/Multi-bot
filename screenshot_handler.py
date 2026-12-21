@@ -171,6 +171,18 @@ def format_telegram(data, detail=False):
             if d.get(k):
                 lines.append(f"{label}: {d[k]}")
 
+    elif jenis == "struk":
+        lines.append(f"Merchant : {d.get('merchant') or '-'}")
+        lines.append(f"Tanggal  : {d.get('tanggal') or '-'}")
+        lines.append(f"Total    : {d.get('total') or '-'}")
+        lines.append(f"Kategori : {d.get('kategori') or '-'}")
+        lines.append(f"Metode   : {d.get('metode') or '-'}")
+        items = d.get('items') or []
+        if isinstance(items, str): items = [items]
+        if items:
+            lines.append("\n*Items:*")
+            for it in items: lines.append(f"  - {it}")
+
     elif jenis in ("chat", "memo"):
         topik = d.get("topik") or judul or "-"
         pihak = d.get("pihak") or []

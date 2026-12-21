@@ -26,6 +26,7 @@ Format data:
 - undangan : {"judul":"...", "nama_acara":"...", "tanggal":"... atau null", "waktu":"... atau null", "lokasi":"... atau null", "link":"... atau null", "catatan":"..."}
 - resep    : {"judul":"...", "bahan":["..."], "langkah":["..."], "waktu":"..."}
 - kontak   : {"nama":"...", "telepon":"...", "email":"...", "alamat":"..."}
+- struk   : {"merchant":"...", "tanggal":"YYYY-MM-DD atau null", "total":"Rp...", "kategori":"...", "metode":"...", "items":["..."]}
 - chat     : {
     "topik":"...",
     "pengirim_ui":"nama pengirim/header chat/judul grup di UI, atau null",
