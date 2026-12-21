@@ -1,16 +1,55 @@
 import os
+import json
 import telebot
 import screenshot_handler
 import meeting_handler
 import usage
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("Token_BOT_TELEGRAM")
-ADMIN_ID = (os.getenv("ADMIN_ID") or os.getenv("ID_ADMIN") or "").strip()
+TELEGRAM_TOKEN = (
+    os.getenv("TELEGRAM_BOT_TOKEN")
+    or os.getenv("Token_BOT_TELEGRAM")
+)
+ADMIN_ID = (
+    os.getenv("ADMIN_ID")
+    or os.getenv("ID_ADMIN")
+    or ""
+).strip()
 
 if not TELEGRAM_TOKEN:
-    raise SystemExit("Set TELEGRAM_BOT_TOKEN dulu di env.")
+    raise SystemExit("Set TELEGRAM_BOT_TOKEN / Token_BOT_TELEGRAM dulu di env.")
 
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
+
+# Simpan hasil terakhir per user agar fitur "Rincian" bisa jalan
+LAST_RESULT_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "last_result.json"
+)
+
+def _load_last():
+    if not os.path.exists(LAST_RESULT_FILE):
+        return {}
+    try:
+        with open(LAST_RESULT_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def _save_last(data):
+    try:
+        with open(LAST_RESULT_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+def simpan_hasil(user_id, payload):
+    data = _load_last()
+    data[str(user_id)] = payload
+    _save_last(data)
+
+def ambil_hasil(user_id):
+    data = _load_last()
+    return data.get(str(user_id))
 
 def is_admin(message):
     return bool(ADMIN_ID) and str(message.from_user.id) == str(ADMIN_ID)
@@ -36,11 +75,12 @@ def handle_start(message):
         message,
         "Halo! Aku asisten AI serba-bisa.\n\n"
         "Kirim:\n"
-        "• Foto/screenshot → tagihan, alamat, resep, event, kontak, chat\n"
+        "• Foto/screenshot → tagihan, alamat, resep, event, kontak, chat, memo meeting\n"
         "• Voice note / audio meeting → transkrip + notulen + action items\n\n"
         "Perintah:\n"
         "/status — cek sisa kuota & User ID\n"
         "/upgrade — info paket Pro\n"
+        "/rincian — tampilkan detail lengkap dari foto/audio terakhir\n"
         "/help — bantuan",
         parse_mode="Markdown",
     )
@@ -120,6 +160,23 @@ def handle_daftaruser(message):
         )
     bot.reply_to(message, "\n".join(lines[:40]), parse_mode="Markdown")
 
+@bot.message_handler(commands=["rincian", "detail"])
+def handle_rincian(message):
+    last = ambil_hasil(message.from_user.id)
+    if not last:
+        return bot.reply_to(message, "Belum ada hasil terakhir. Kirim foto atau voice note dulu.")
+    jenis = last.get("kind", "screenshot")
+    data = last.get("data", {})
+    if jenis == "screenshot":
+        bot.reply_to(
+            message,
+            screenshot_handler.format_telegram(data, detail=True),
+            parse_mode="Markdown",
+            disable_web_page_preview=True,
+        )
+    else:
+        bot.reply_to(message, meeting_handler.format_telegram(data), parse_mode="Markdown")
+
 @bot.message_handler(content_types=["photo"])
 def handle_photo(message):
     if not cek_dan_pakai(message, "foto"):
@@ -136,6 +193,7 @@ def handle_photo(message):
             else:
                 bot.reply_to(message, f"Error: {err}")
             return
+        simpan_hasil(message.from_user.id, {"kind": "screenshot", "data": data})
         bot.reply_to(
             message,
             screenshot_handler.format_telegram(data),
@@ -185,13 +243,26 @@ def handle_audio(message):
         data, err = meeting_handler.extract(transcript, message.caption or "")
         if err:
             return bot.reply_to(message, f"Error: {err}")
+        simpan_hasil(message.from_user.id, {
+            "kind": "meeting",
+            "data": data,
+            "transcript": transcript
+        })
         bot.reply_to(message, meeting_handler.format_telegram(data), parse_mode="Markdown")
     except Exception as e:
         bot.reply_to(message, f"Error: {e}")
 
 @bot.message_handler(func=lambda m: True)
 def handle_text(message):
-    bot.reply_to(message, "Kirim foto (screenshot) atau voice note ya. Ketik /help.")
+    text = (message.text or "").strip().lower()
+    if text in ("rincian", "detail", "jelaskan", "detail lengkap"):
+        return handle_rincian(message)
+    bot.reply_to(
+        message,
+        "Kirim foto (screenshot) atau voice note ya.\n"
+        "Ketik /rincian untuk lihat detail lengkap hasil terakhir.\n"
+        "Ketik /help untuk bantuan.",
+    )
 
 if __name__ == "__main__":
     print("Bot started...")
