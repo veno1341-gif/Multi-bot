@@ -4,8 +4,8 @@ import screenshot_handler
 import meeting_handler
 import usage
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("Token_BOT_TELEGRAM")
+ADMIN_ID = (os.getenv("ADMIN_ID") or os.getenv("ID_ADMIN") or "").strip()
 
 if not TELEGRAM_TOKEN:
     raise SystemExit("Set TELEGRAM_BOT_TOKEN dulu di env.")

@@ -3,7 +3,7 @@ from urllib.parse import quote
 from prompts import SCREENSHOT_SYSTEM
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL") or os.getenv("MODEL GEMINI") or "gemini-3.5-flash-lite"
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
 def _headers():
