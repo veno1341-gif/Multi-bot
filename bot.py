@@ -34,6 +34,7 @@ try:
     bot.set_my_commands([
         BotCommand("menu", "📌 Menu utama"),
         BotCommand("rangkum", "📝 Rangkum obrolan grup"),
+        BotCommand("analisis", "🔍 Analisis foto/pesan (reply)"),
         BotCommand("status", "📊 Cek kuota & masa aktif"),
         BotCommand("upgrade", "💎 Info paket Pro"),
         BotCommand("rekap", "🧾 Rekap struk terakhir"),
@@ -47,9 +48,13 @@ except Exception as e:
 GROUP_BUFFER = {}
 MAX_BUF = 100
 RANGKUM_COOLDOWN = {}
+RANGKUM_COOLDOWN_SEC = 120
 
 def is_admin(m):
     return bool(ADMIN_ID) and str(m.from_user.id) == ADMIN_ID
+
+def is_admin_uid(user_id):
+    return bool(ADMIN_ID) and str(user_id) == ADMIN_ID
 
 def uid(m):
     return str(m.from_user.id)
@@ -144,7 +149,7 @@ def add_group_msg(m):
     raw = m.text or m.caption or ""
     if m.photo:
         txt = "[foto] " + raw
-    elif m.voice or m.audio:
+    elif m.voice or m.audio or m.document:
         txt = "[audio] " + raw
     else:
         txt = raw
@@ -155,6 +160,14 @@ def add_group_msg(m):
     buf.append(f"{name}: {txt}")
     if len(buf) > MAX_BUF:
         del buf[:-MAX_BUF]
+
+def is_addressed(m, text=""):
+    t = (text or "").lower()
+    if f"@{BOT_USERNAME}" in t:
+        return True
+    if m.reply_to_message and m.reply_to_message.from_user and m.reply_to_message.from_user.id == BOT_ID:
+        return True
+    return False
 
 def process_text_and_reply(m, raw):
     if not cek_pakai(m, "teks"):
@@ -212,6 +225,149 @@ def kirim_tagihan_upgrade(chat_id, user_id, sapa=""):
         reply_markup=kb
     )
 
+def status_text(user_id):
+    info = db.cek_usage(str(user_id))
+    teks = ("📊 *Status Kuota*\n\n"
+            f"User ID: `{user_id}`\n"
+            f"Tier: *{info['tier']}*\n")
+    if info["tier"] == "pro":
+        pu = db.get_pro_until(user_id)
+        if pu:
+            teks += f"Masa aktif Pro s/d: `{pu[:10]}` (UTC)\n"
+    teks += (f"Terpakai hari ini: {info['terpakai']}/{info['limit']}\n"
+             f"Sisa: *{info['sisa']}*\nReset: besok 00:00 WIB")
+    if is_admin_uid(user_id):
+        teks += "\n\n👑 Kamu admin — bebas limit."
+    return teks
+
+def rekap_text(user_id):
+    rows = db.list_receipts(str(user_id), 5)
+    if not rows:
+        return None
+    lines = ["🧾 *Rekap Struk Terakhir*", ""]
+    for r in rows:
+        lines.append(f"- {r['tanggal']} | {r['merchant']} | Rp{r['total']} | {r['kategori']}")
+    return "\n".join(lines)
+
+def _process_photo_file(m, file_id, cap=""):
+    if not cek_pakai(m, "foto"):
+        return
+    bot.reply_to(m, "Memproses screenshot...")
+    try:
+        fi = bot.get_file(file_id)
+        img = bot.download_file(fi.file_path)
+        data, err = screenshot_handler.process_screenshot(img, cap or "")
+        if err:
+            if "503" in str(err) or "timeout" in str(err).lower():
+                refund(m)
+                bot.reply_to(m, f"Error sementara: {err}\n(Kuota dikembalikan)")
+            else:
+                bot.reply_to(m, f"Error: {err}")
+            return
+        save_last(uid(m), cid(m), "screenshot", data)
+        if data.get("jenis") == "struk":
+            db.add_receipt(uid(m), data.get("data") or {})
+        send_formatted(m, data, "screenshot")
+    except Exception as e:
+        bot.reply_to(m, f"Error: {e}")
+
+def _process_audio_file(m, file_id, filename="voice.ogg", cap=""):
+    if not cek_pakai(m, "audio"):
+        return
+    try:
+        fi = bot.get_file(file_id)
+        audio = bot.download_file(fi.file_path)
+        bot.reply_to(m, "Transkripsi audio...")
+        transcript, err = meeting_handler.transcribe(audio, filename)
+        if err:
+            if "503" in str(err):
+                refund(m)
+            return bot.reply_to(m, f"Transkripsi gagal: {err}")
+        bot.reply_to(m, f"Transkrip selesai ({len(transcript.split())} kata). Ekstrak action items...")
+        data, err = meeting_handler.extract(transcript, cap or "")
+        if err:
+            return bot.reply_to(m, f"Error: {err}")
+        save_last(uid(m), cid(m), "meeting", data, transcript)
+        send_formatted(m, data, "meeting")
+    except Exception as e:
+        bot.reply_to(m, f"Error: {e}")
+
+def _analisis_reply_or_text(m, inline_text=""):
+    rep = m.reply_to_message
+    if rep:
+        if rep.photo:
+            cap = rep.caption or inline_text or ""
+            return _process_photo_file(m, rep.photo[-1].file_id, cap)
+        if rep.voice:
+            return _process_audio_file(m, rep.voice.file_id, "voice.ogg", inline_text)
+        if rep.audio:
+            return _process_audio_file(m, rep.audio.file_id, rep.audio.file_name or "audio.mp3", inline_text)
+        if rep.document:
+            nama = (rep.document.file_name or "").lower()
+            valid = [".mp3", ".m4a", ".ogg", ".wav", ".webm", ".flac"]
+            if any(nama.endswith(ext) for ext in valid):
+                return _process_audio_file(m, rep.document.file_id, rep.document.file_name, inline_text)
+        rep_text = (rep.text or rep.caption or "").strip()
+        if len(rep_text) >= 5:
+            return process_text_and_reply(m, rep_text)
+
+    txt = (inline_text or "").strip()
+    if len(txt) >= 5:
+        return process_text_and_reply(m, txt)
+
+    bot.reply_to(
+        m,
+        "Reply foto, voice note, atau pesan teks dengan /analisis, "
+        "atau ketik /analisis <teks>."
+    )
+
+def handle_rangkum(m):
+    if m.chat.type == "private":
+        return bot.reply_to(m, "Fitur /rangkum dipakai di grup untuk merangkum obrolan grup.")
+    chat_id = str(m.chat.id)
+    now = time.time()
+    last_t = RANGKUM_COOLDOWN.get(chat_id, 0)
+    if not is_admin(m) and now - last_t < RANGKUM_COOLDOWN_SEC:
+        wait = int(RANGKUM_COOLDOWN_SEC - (now - last_t))
+        return bot.reply_to(m, f"Tunggu {wait} detik sebelum /rangkum lagi.")
+    buf = GROUP_BUFFER.get(chat_id, [])
+    if len(buf) < 3:
+        return bot.reply_to(m, "Belum cukup pesan. Kumpulkan minimal 3 pesan dulu.")
+    if not cek_pakai(m, "rangkum"):
+        return
+    RANGKUM_COOLDOWN[chat_id] = now
+    bot.reply_to(m, "📝 Merangkum...")
+    out, err = ai_extra.summarize_messages("\n".join(buf[-80:]))
+    if err:
+        refund(m)
+        return bot.reply_to(m, f"Error: {err}")
+    bot.reply_to(m, out, parse_mode=None)
+
+def do_scam_text(m, text):
+    if not cek_pakai(m, "cek"):
+        return
+    bot.reply_to(m, "🔎 Menganalisis risiko penipuan...")
+    out, err = ai_extra.scam_check(text=text)
+    if err:
+        refund(m)
+        return bot.reply_to(m, f"Error: {err}")
+    bot.reply_to(m, out, parse_mode=None)
+
+def do_scam_photo(m, file_id):
+    if not cek_pakai(m, "cek"):
+        return
+    try:
+        fi = bot.get_file(file_id)
+        img = bot.download_file(fi.file_path)
+        bot.reply_to(m, "🔎 Menganalisis gambar...")
+        out, err = ai_extra.scam_check(image_bytes=img)
+        if err:
+            refund(m)
+            return bot.reply_to(m, f"Error: {err}")
+        bot.reply_to(m, out, parse_mode=None)
+    except Exception as e:
+        bot.reply_to(m, f"Error: {e}")
+
 @bot.message_handler(content_types=["my_chat_member"])
 def my_chat_member_handler(m):
     try:
@@ -248,7 +404,7 @@ def cmd_menu(m):
         "• 📸 Foto/screenshot → tagihan, struk, alamat, resep, event, undangan, memo\n"
         "• 🎙️ Voice note/audio → transkrip + notulen\n"
         "• 📝 Teks panjang → analisis\n\n"
-        "Semua fitur bisa dipakai di chat pribadi maupun grup.",
+        "Di grup, bot hanya merespons saat dipanggil: /analisis, /cek, /rangkum, mention @bot, atau reply pesan bot.",
         parse_mode="Markdown",
         reply_markup=kb
     )
@@ -262,24 +418,12 @@ def handle_start(m):
         "• Voice note/audio → transkrip + notulen + action items\n"
         "• Teks panjang/undangan → dianalisis\n\n"
         "Perintah:\n"
-        "/menu /status /upgrade /rincian /rekap /rangkum /cek /help",
+        "/menu /status /upgrade /rincian /rekap /rangkum /analisis /cek /help",
         parse_mode="Markdown")
 
 @bot.message_handler(commands=["status", "kuota"])
 def cmd_status(m):
-    info = db.cek_usage(uid(m))
-    teks = ("📊 *Status Kuota*\n\n"
-            f"User ID: `{m.from_user.id}`\n"
-            f"Tier: *{info['tier']}*\n")
-    if info["tier"] == "pro":
-        pu = db.get_pro_until(m.from_user.id)
-        if pu:
-            teks += f"Masa aktif Pro s/d: `{pu[:10]}` (UTC)\n"
-    teks += (f"Terpakai hari ini: {info['terpakai']}/{info['limit']}\n"
-             f"Sisa: *{info['sisa']}*\nReset: besok 00:00 WIB")
-    if is_admin(m):
-        teks += "\n\n👑 Kamu admin — bebas limit."
-    bot.reply_to(m, teks, parse_mode="Markdown")
+    bot.reply_to(m, status_text(m.from_user.id), parse_mode="Markdown")
 
 @bot.message_handler(commands=["upgrade"])
 def cmd_upgrade(m):
@@ -353,24 +497,12 @@ def cmd_rincian(m):
 
 @bot.message_handler(commands=["rekap"])
 def cmd_rekap(m):
-    rows = db.list_receipts(uid(m), 5)
-    if not rows:
+    txt = rekap_text(m.from_user.id)
+    if not txt:
         return bot.reply_to(m, "Belum ada struk tersimpan.")
-    lines = ["🧾 *Rekap Struk Terakhir*", ""]
-    for r in rows:
-        lines.append(f"- {r['tanggal']} | {r['merchant']} | Rp{r['total']} | {r['kategori']}")
     kb = InlineKeyboardMarkup()
     kb.row(InlineKeyboardButton("⬇️ Export CSV", callback_data="act:csv"))
-    bot.reply_to(m, "\n".join(lines), parse_mode="Markdown", reply_markup=kb)
-
-def do_scam_text(m, text):
-    if not cek_pakai(m, "cek"): return
-    bot.reply_to(m, "🔎 Menganalisis risiko penipuan...")
-    out, err = ai_extra.scam_check(text=text)
-    if err:
-        refund(m)
-        return bot.reply_to(m, f"Error: {err}")
-    bot.reply_to(m, out, parse_mode=None)
+    bot.reply_to(m, txt, parse_mode="Markdown", reply_markup=kb)
 
 @bot.message_handler(commands=["cek"])
 def cmd_cek(m):
@@ -378,44 +510,16 @@ def cmd_cek(m):
     if not text and m.reply_to_message:
         text = m.reply_to_message.text or m.reply_to_message.caption or ""
         if not text and m.reply_to_message.photo:
-            if not cek_pakai(m, "cek"): return
-            try:
-                fi = bot.get_file(m.reply_to_message.photo[-1].file_id)
-                img = bot.download_file(fi.file_path)
-                bot.reply_to(m, "🔎 Menganalisis gambar...")
-                out, err = ai_extra.scam_check(image_bytes=img)
-                if err:
-                    refund(m)
-                    return bot.reply_to(m, f"Error: {err}")
-                return bot.reply_to(m, out, parse_mode=None)
-            except Exception as e:
-                return bot.reply_to(m, f"Error: {e}")
+            return do_scam_photo(m, m.reply_to_message.photo[-1].file_id)
     if not text:
-        return bot.reply_to(m, "Format: /cek <teks/link> atau reply pesan.")
+        return bot.reply_to(m, "Format: /cek <teks/link> atau reply pesan/foto.")
     do_scam_text(m, text)
 
-def handle_rangkum(m):
-    if m.chat.type == "private":
-        return bot.reply_to(m, "Fitur /rangkum dipakai di grup untuk merangkum obrolan grup.")
-    chat_id = str(m.chat.id)
-    now = time.time()
-    COOLDOWN_SEC = 120
-    last_t = RANGKUM_COOLDOWN.get(chat_id, 0)
-    if not is_admin(m) and now - last_t < COOLDOWN_SEC:
-        wait = int(COOLDOWN_SEC - (now - last_t))
-        return bot.reply_to(m, f"Tunggu {wait} detik sebelum /rangkum lagi.")
-    buf = GROUP_BUFFER.get(chat_id, [])
-    if len(buf) < 3:
-        return bot.reply_to(m, "Belum cukup pesan. Kumpulkan minimal 3 pesan dulu.")
-    if not cek_pakai(m, "rangkum"):
-        return
-    RANGKUM_COOLDOWN[chat_id] = now
-    bot.reply_to(m, "📝 Merangkum...")
-    out, err = ai_extra.summarize_messages("\n".join(buf[-80:]))
-    if err:
-        refund(m)
-        return bot.reply_to(m, f"Error: {err}")
-    bot.reply_to(m, out, parse_mode=None)
+@bot.message_handler(commands=["analisis", "analisa"])
+def cmd_analisis(m):
+    parts = m.text.split(None, 1)
+    inline_text = parts[1].strip() if len(parts) > 1 else ""
+    return _analisis_reply_or_text(m, inline_text)
 
 @bot.message_handler(commands=["rangkum"])
 def cmd_rangkum(m):
@@ -425,80 +529,40 @@ def cmd_rangkum(m):
 def handle_photo(m):
     add_group_msg(m)
     cap = m.caption or ""
-    if cap.lower().startswith("/cek"):
-        if not cek_pakai(m, "cek"): return
-        try:
-            fi = bot.get_file(m.photo[-1].file_id)
-            img = bot.download_file(fi.file_path)
-            bot.reply_to(m, "🔎 Menganalisis gambar...")
-            out, err = ai_extra.scam_check(image_bytes=img)
-            if err:
-                refund(m)
-                return bot.reply_to(m, f"Error: {err}")
-            bot.reply_to(m, out, parse_mode=None)
-        except Exception as e:
-            bot.reply_to(m, f"Error: {e}")
-        return
+    low_cap = cap.lower().strip()
 
-    if not cek_pakai(m, "foto"): return
-    bot.reply_to(m, "Memproses screenshot...")
-    try:
-        fi = bot.get_file(m.photo[-1].file_id)
-        img = bot.download_file(fi.file_path)
-        data, err = screenshot_handler.process_screenshot(img, cap)
-        if err:
-            if "503" in str(err) or "timeout" in str(err).lower():
-                refund(m)
-                bot.reply_to(m, f"Error sementara: {err}\n(Kuota dikembalikan)")
-            else:
-                bot.reply_to(m, f"Error: {err}")
+    if m.chat.type != "private":
+        addressed = is_addressed(m, cap) or low_cap.startswith("/analisis") or low_cap.startswith("/analisa") or low_cap.startswith("/cek")
+        if not addressed:
             return
-        save_last(uid(m), cid(m), "screenshot", data)
-        if data.get("jenis") == "struk":
-            db.add_receipt(uid(m), data.get("data") or {})
-        send_formatted(m, data, "screenshot")
-    except Exception as e:
-        bot.reply_to(m, f"Error: {e}")
+
+    if low_cap.startswith("/cek"):
+        return do_scam_photo(m, m.photo[-1].file_id)
+
+    _process_photo_file(m, m.photo[-1].file_id, cap)
 
 @bot.message_handler(content_types=["voice", "audio", "document"])
 def handle_audio(m):
     add_group_msg(m)
-    if not cek_pakai(m, "audio"): return
+    cap = m.caption or ""
+    low_cap = cap.lower().strip()
+
+    if m.chat.type != "private":
+        addressed = is_addressed(m, cap) or low_cap.startswith("/analisis") or low_cap.startswith("/analisa")
+        if not addressed:
+            return
+
     try:
         if m.voice:
-            fi = bot.get_file(m.voice.file_id)
-            audio = bot.download_file(fi.file_path)
-            filename = "voice.ogg"
+            _process_audio_file(m, m.voice.file_id, "voice.ogg", cap)
         elif m.audio:
-            fi = bot.get_file(m.audio.file_id)
-            audio = bot.download_file(fi.file_path)
-            filename = m.audio.file_name or "audio.mp3"
+            _process_audio_file(m, m.audio.file_id, m.audio.file_name or "audio.mp3", cap)
         elif m.document:
             nama = (m.document.file_name or "").lower()
             valid = [".mp3", ".m4a", ".ogg", ".wav", ".webm", ".flac"]
             if not any(nama.endswith(ext) for ext in valid):
-                refund(m)
                 return bot.reply_to(m, "Aku hanya proses dokumen audio.")
-            fi = bot.get_file(m.document.file_id)
-            audio = bot.download_file(fi.file_path)
-            filename = m.document.file_name
-        else:
-            refund(m)
-            return
-
-        bot.reply_to(m, "Transkripsi audio...")
-        transcript, err = meeting_handler.transcribe(audio, filename)
-        if err:
-            if "503" in str(err):
-                refund(m)
-            return bot.reply_to(m, f"Transkripsi gagal: {err}")
-
-        bot.reply_to(m, f"Transkrip selesai ({len(transcript.split())} kata). Ekstrak action items...")
-        data, err = meeting_handler.extract(transcript, m.caption or "")
-        if err:
-            return bot.reply_to(m, f"Error: {err}")
-        save_last(uid(m), cid(m), "meeting", data, transcript)
-        send_formatted(m, data, "meeting")
+            _process_audio_file(m, m.document.file_id, m.document.file_name, cap)
     except Exception as e:
         bot.reply_to(m, f"Error: {e}")
 
@@ -513,19 +577,30 @@ def handle_cb(call):
     if act.startswith("menu:"):
         what = act.split(":", 1)[1]
         if what == "status":
-            return cmd_status(call.message)
+            return bot.send_message(chat_id, status_text(u), parse_mode="Markdown")
         if what == "upgrade":
-            return cmd_upgrade(call.message)
+            return kirim_tagihan_upgrade(chat_id, u)
         if what == "rekap":
-            return cmd_rekap(call.message)
+            txt = rekap_text(u)
+            if not txt:
+                return bot.send_message(chat_id, "Belum ada struk tersimpan.")
+            kb = InlineKeyboardMarkup()
+            kb.row(InlineKeyboardButton("⬇️ Export CSV", callback_data="act:csv"))
+            return bot.send_message(chat_id, txt, parse_mode="Markdown", reply_markup=kb)
         if what == "rincian":
-            return cmd_rincian(call.message)
+            last = get_last(u, str(chat_id))
+            if not last:
+                return bot.send_message(chat_id, "Belum ada hasil terakhir di chat ini.")
+            kind = last.get("kind", "screenshot")
+            data = last.get("data", {})
+            text = meeting_handler.format_telegram(data) if kind == "meeting" else screenshot_handler.format_telegram(data, detail=True)
+            return bot.send_message(chat_id, text, parse_mode="Markdown", disable_web_page_preview=True)
         if what == "help":
             return handle_start(call.message)
         if what == "rangkum":
-            return handle_rangkum(call.message)
+            return bot.send_message(chat_id, "Ketik /rangkum di grup untuk merangkum obrolan.")
         if what == "cek":
-            return bot.send_message(chat_id, "Gunakan format:\n/cek <teks atau link>\natau reply pesan dengan /cek.")
+            return bot.send_message(chat_id, "Gunakan format:\n/cek <teks atau link>\natau reply pesan/foto dengan /cek.")
         return
 
     last = get_last(u, str(chat_id))
@@ -536,8 +611,6 @@ def handle_cb(call):
     data = last.get("data", {})
 
     if act == "act:renew":
-        if not PAYMENT_ENABLED:
-            return bot.send_message(chat_id, "💳 Pembayaran otomatis belum aktif. Hubungi admin untuk perpanjangan manual.")
         return kirim_tagihan_upgrade(chat_id, u, sapa="⏳ Masa aktif kamu hampir habis. Yuk perpanjang 30 hari.")
 
     if act == "act:rincian":
@@ -597,6 +670,17 @@ def handle_text(m):
 
     if raw.startswith("/"):
         return
+
+    if m.chat.type != "private":
+        if not is_addressed(m, raw):
+            return
+        clean = re.sub(rf"@{re.escape(BOT_USERNAME)}", "", raw, flags=re.IGNORECASE).strip()
+        if m.reply_to_message:
+            return _analisis_reply_or_text(m, clean)
+        if len(clean) >= 15:
+            return process_text_and_reply(m, clean)
+        return bot.reply_to(m, "Tulis pertanyaan lebih lengkap, reply foto dengan /analisis, atau ketik /menu.")
+
     if low in ("rincian", "detail", "jelaskan", "detail lengkap"):
         return cmd_rincian(m)
     if len(raw) >= 15:
