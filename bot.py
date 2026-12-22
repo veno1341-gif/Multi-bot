@@ -671,25 +671,41 @@ def handle_text(m):
     if raw.startswith("/"):
         return
 
-    if m.chat.type != "private":
-        if not is_addressed(m, raw):
-            return
-        clean = re.sub(rf"@{re.escape(BOT_USERNAME)}", "", raw, flags=re.IGNORECASE).strip()
-        if m.reply_to_message:
-            return _analisis_reply_or_text(m, clean)
-        if len(clean) >= 15:
-            return process_text_and_reply(m, clean)
-        return bot.reply_to(m, "Tulis pertanyaan lebih lengkap, reply foto dengan /analisis, atau ketik /menu.")
+    short_explain = ("apa ini", "apa itu", "maksudnya", "maksud nya", "rincian", "detail", "jelaskan", "detail lengkap", "info")
 
-    if low in ("rincian", "detail", "jelaskan", "detail lengkap"):
+    if m.chat.type == "private":
+        if low in short_explain:
+            return cmd_rincian(m)
+        if len(raw) >= 15:
+            return process_text_and_reply(m, raw)
+        bot.reply_to(
+            m,
+            "Kirim foto, voice note, atau teks panjang untuk dianalisis.
+Ketik /menu atau /help."
+        )
+        return
+
+    # MODE GRUP: diam jika tidak dipanggil
+    if not is_addressed(m, raw):
+        return
+
+    clean = re.sub(rf"@{re.escape(BOT_USERNAME)}", "", raw, flags=re.IGNORECASE).strip()
+    clean_low = clean.lower()
+    rep = m.reply_to_message
+
+    if rep and rep.from_user and rep.from_user.id == BOT_ID:
+        if clean_low in ("",) or clean_low in short_explain or len(clean) < 15:
+            return cmd_rincian(m)
+        return _analisis_reply_or_text(m, clean)
+
+    if clean_low in short_explain:
         return cmd_rincian(m)
-    if len(raw) >= 15:
-        return process_text_and_reply(m, raw)
 
-    bot.reply_to(
-        m,
-        "Kirim foto, voice note, atau teks panjang untuk dianalisis.\nKetik /menu atau /help."
-    )
+    if len(clean) >= 15:
+        return process_text_and_reply(m, clean)
+
+    bot.reply_to(m, "Reply kartu hasil bot dengan /rincian, atau ketik /menu.")
+
 
 def reminder_loop():
     last_pro_check = 0
