@@ -671,7 +671,8 @@ def handle_text(m):
     if raw.startswith("/"):
         return
 
-    short_explain = ("apa ini", "apa itu", "maksudnya", "maksud nya", "rincian", "detail", "jelaskan", "detail lengkap", "info")
+    short_explain = ("apa ini", "apa itu", "maksudnya", "maksud nya",
+                     "rincian", "detail", "jelaskan", "detail lengkap", "info")
 
     if m.chat.type == "private":
         if low in short_explain:
@@ -680,8 +681,7 @@ def handle_text(m):
             return process_text_and_reply(m, raw)
         bot.reply_to(
             m,
-            "Kirim foto, voice note, atau teks panjang untuk dianalisis.
-Ketik /menu atau /help."
+            "Kirim foto, voice note, atau teks panjang untuk dianalisis.\nKetik /menu atau /help."
         )
         return
 
@@ -705,7 +705,6 @@ Ketik /menu atau /help."
         return process_text_and_reply(m, clean)
 
     bot.reply_to(m, "Reply kartu hasil bot dengan /rincian, atau ketik /menu.")
-
 
 def reminder_loop():
     last_pro_check = 0
