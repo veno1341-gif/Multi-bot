@@ -15,7 +15,8 @@ def init_db():
     c.executescript("""
     CREATE TABLE IF NOT EXISTS users (
         user_id TEXT PRIMARY KEY,
-        tier TEXT DEFAULT 'free'
+        tier TEXT DEFAULT 'free',
+        pro_until TEXT
     );
     CREATE TABLE IF NOT EXISTS usage (
         user_id TEXT, tanggal TEXT, pakai INTEGER DEFAULT 0,
@@ -35,6 +36,10 @@ def init_db():
         sent INTEGER DEFAULT 0, created TEXT
     );
     """)
+    # migrasi aman kalau tabel users lama belum punya kolom pro_until
+    cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+    if "pro_until" not in cols:
+        c.execute("ALTER TABLE users ADD COLUMN pro_until TEXT")
     c.commit(); c.close()
 
 def today_wib():
@@ -45,18 +50,55 @@ def now_utc():
 
 def get_tier(user_id):
     uid = str(user_id); c = conn()
-    r = c.execute("SELECT tier FROM users WHERE user_id=?", (uid,)).fetchone()
+    r = c.execute("SELECT tier, pro_until FROM users WHERE user_id=?", (uid,)).fetchone()
     if not r:
         c.execute("INSERT OR IGNORE INTO users(user_id,tier) VALUES(?,?)", (uid, "free"))
-        c.commit(); tier = "free"
-    else:
-        tier = r["tier"]
+        c.commit(); c.close(); return "free"
+    tier = r["tier"]; pro_until = r["pro_until"]
+    if tier == "pro" and pro_until:
+        try:
+            exp = datetime.datetime.fromisoformat(pro_until)
+            if exp <= datetime.datetime.utcnow():
+                c.execute("UPDATE users SET tier='free', pro_until=NULL WHERE user_id=?", (uid,))
+                c.commit(); tier = "free"
+        except Exception:
+            pass
     c.close(); return tier
 
 def set_tier(user_id, tier):
     uid = str(user_id); c = conn()
     c.execute("INSERT INTO users(user_id,tier) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET tier=excluded.tier", (uid, tier))
     c.commit(); c.close(); return tier
+
+def set_pro_until(user_id, iso_utc):
+    uid = str(user_id); c = conn()
+    c.execute("INSERT INTO users(user_id,tier,pro_until) VALUES(?, 'pro', ?) ON CONFLICT(user_id) DO UPDATE SET tier='pro', pro_until=excluded.pro_until", (uid, iso_utc))
+    c.commit(); c.close(); return iso_utc
+
+def unset_pro(user_id):
+    uid = str(user_id); c = conn()
+    c.execute("INSERT INTO users(user_id,tier,pro_until) VALUES(?, 'free', NULL) ON CONFLICT(user_id) DO UPDATE SET tier='free', pro_until=NULL", (uid,))
+    c.commit(); c.close(); return True
+
+def extend_pro(user_id, days=30):
+    uid = str(user_id); c = conn()
+    r = c.execute("SELECT pro_until FROM users WHERE user_id=?", (uid,)).fetchone()
+    now = datetime.datetime.utcnow(); base = now
+    if r and r["pro_until"]:
+        try:
+            old_exp = datetime.datetime.fromisoformat(r["pro_until"])
+            if old_exp > now: base = old_exp
+        except Exception:
+            pass
+    new_exp = (base + timedelta(days=days)).isoformat(timespec="seconds")
+    c.execute("INSERT INTO users(user_id,tier,pro_until) VALUES(?, 'pro', ?) ON CONFLICT(user_id) DO UPDATE SET tier='pro', pro_until=excluded.pro_until", (uid, new_exp))
+    c.commit(); c.close(); return new_exp
+
+def get_pro_until(user_id):
+    c = conn()
+    r = c.execute("SELECT pro_until FROM users WHERE user_id=?", (str(user_id),)).fetchone()
+    c.close()
+    return r["pro_until"] if r and r["pro_until"] else None
 
 def _limit(tier):
     if tier == "unlimited": return 999999
@@ -148,15 +190,12 @@ def due_reminders():
 def mark_reminder_sent(rid):
     c = conn(); c.execute("UPDATE reminders SET sent=1 WHERE id=?", (rid,)); c.commit(); c.close()
 
-
 def due_pro_reminders():
-    """Cari user Pro yang masa aktifnya habis dalam <=3 hari dan belum diingatkan."""
     c = conn()
     now = datetime.datetime.utcnow()
     target = now + timedelta(days=3)
-    rows = c.execute(
-        "SELECT user_id, pro_until FROM users WHERE tier='pro' AND pro_until IS NOT NULL"
-    ).fetchall()
+    rows = c.execute("SELECT user_id, pro_until FROM users WHERE tier='pro' AND pro_until IS NOT NULL").fetchall()
+    c.close()
     out = []
     for r in rows:
         try:
@@ -172,7 +211,6 @@ def due_pro_reminders():
                     "key": key,
                     "sisa_hari": (exp - now).days
                 })
-    c.close()
     return out
 
 def mark_pro_reminder(key):
