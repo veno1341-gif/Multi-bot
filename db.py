@@ -147,3 +147,33 @@ def due_reminders():
 
 def mark_reminder_sent(rid):
     c = conn(); c.execute("UPDATE reminders SET sent=1 WHERE id=?", (rid,)); c.commit(); c.close()
+
+
+def due_pro_reminders():
+    """Cari user Pro yang masa aktifnya habis dalam <=3 hari dan belum diingatkan."""
+    c = conn()
+    now = datetime.datetime.utcnow()
+    target = now + timedelta(days=3)
+    rows = c.execute(
+        "SELECT user_id, pro_until FROM users WHERE tier='pro' AND pro_until IS NOT NULL"
+    ).fetchall()
+    out = []
+    for r in rows:
+        try:
+            exp = datetime.datetime.fromisoformat(r["pro_until"])
+        except Exception:
+            continue
+        if now < exp <= target:
+            key = f"prorem:{r['user_id']}:{r['pro_until'][:10]}"
+            if not kv_get(key):
+                out.append({
+                    "user_id": r["user_id"],
+                    "pro_until": r["pro_until"],
+                    "key": key,
+                    "sisa_hari": (exp - now).days
+                })
+    c.close()
+    return out
+
+def mark_pro_reminder(key):
+    kv_set(key, "1")
