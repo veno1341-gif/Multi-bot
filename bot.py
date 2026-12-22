@@ -662,6 +662,7 @@ def handle_cb(call):
             created += 1
         return bot.send_message(chat_id, f"⏰ {created} pengingat dibuat (08:00 WIB). Dilewati: {skipped}.")
 
+
 @bot.message_handler(func=lambda m: True)
 def handle_text(m):
     add_group_msg(m)
@@ -685,7 +686,7 @@ def handle_text(m):
         )
         return
 
-    # MODE GRUP: diam jika tidak dipanggil
+    # MODE GRUP: JANGAN balas dan JANGAN pakai kuota jika tidak dipanggil
     if not is_addressed(m, raw):
         return
 
